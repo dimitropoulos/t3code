@@ -137,7 +137,6 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   extractKeybindingOverrides,
 } from "@t3tools/shared/keybindings";
-import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
@@ -1371,30 +1370,9 @@ type ExtractedWsRpcTag =
   | (typeof TERMINAL_WS_RPC_TAGS)[number];
 type RemainingWsRpc = Exclude<ServerWsRpc, { readonly _tag: ExtractedWsRpcTag }>;
 
-// RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
-// the group, so its type cost grows with handlers × RPCs. Register remaining
-// handlers in two disjoint groups to stay below TypeScript's instantiation limit.
-const SPLIT_WS_RPC_PREFIXES = [
-  "server",
-  "pullRequests",
-  "issues",
-  "issueTrackers",
-  "provider",
-  "orchestration",
-] as const;
-type SplitWsRpc = Extract<
-  RemainingWsRpc,
-  { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
->;
 const isRemainingWsRpc = (rpc: ServerWsRpc): rpc is RemainingWsRpc =>
   !EXTRACTED_WS_RPC_TAGS.has(rpc._tag);
-const isSplitWsRpc = (rpc: RemainingWsRpc): rpc is SplitWsRpc =>
-  SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isOtherWsRpc = (rpc: RemainingWsRpc): rpc is Exclude<RemainingWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
 const remainingWsRpcs = serverWsRpcs.filter(isRemainingWsRpc);
-const SplitWsRpcGroup = RpcGroup.make(...remainingWsRpcs.filter(isSplitWsRpc));
-const OtherWsRpcGroup = RpcGroup.make(...remainingWsRpcs.filter(isOtherWsRpc));
 const RemainingWsRpcGroup = RpcGroup.make(...remainingWsRpcs);
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -5140,13 +5118,7 @@ const layerWsRpc = (
               }),
             ),
         });
-        const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
-        const otherHandlers: Pick<typeof handlers, Exclude<RemainingWsRpc, SplitWsRpc>["_tag"]> =
-          handlers;
-        return Context.merge(
-          yield* SplitWsRpcGroup.toHandlers(splitHandlers),
-          yield* OtherWsRpcGroup.toHandlers(otherHandlers),
-        );
+        return yield* RemainingWsRpcGroup.toHandlers(handlers);
       }),
     ),
   );
