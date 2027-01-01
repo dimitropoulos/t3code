@@ -158,27 +158,41 @@ export const subscriptionRetryDelay = (base: Duration.Input, retries: number) =>
     Math.min(Duration.toMillis(base) * 2 ** retries, MAX_EXPECTED_FAILURE_RETRY_DELAY_MS),
   );
 
-export type EnvironmentRpcInput<TTag extends EnvironmentRpcTag> = Parameters<RpcMethod<TTag>>[0];
+// The types of every method, worked out once. A conditional type on a generic tag would make the
+// type checker go through all methods again for every use.
+type RpcInputs = {
+  readonly [TTag in EnvironmentRpcTag]: Parameters<RpcMethod<TTag>>[0];
+};
+type UnaryRpcResults = {
+  readonly [TTag in EnvironmentUnaryRpcTag]: RpcMethod<TTag> extends (
+    input: any,
+    options?: any,
+  ) => Effect.Effect<infer A, infer E, any>
+    ? { readonly success: A; readonly failure: E }
+    : never;
+};
+type StreamRpcResults = {
+  readonly [TTag in EnvironmentStreamRpcTag]: RpcMethod<TTag> extends (
+    input: any,
+    options?: any,
+  ) => Stream.Stream<infer A, infer E, any>
+    ? { readonly value: A; readonly failure: E }
+    : never;
+};
+
+export type EnvironmentRpcInput<TTag extends EnvironmentRpcTag> = RpcInputs[TTag];
 
 export type EnvironmentRpcSuccess<TTag extends EnvironmentUnaryRpcTag> =
-  RpcMethod<TTag> extends (input: any, options?: any) => Effect.Effect<infer A, any, any>
-    ? A
-    : never;
+  UnaryRpcResults[TTag]["success"];
 
 export type EnvironmentRpcFailure<TTag extends EnvironmentUnaryRpcTag> =
-  RpcMethod<TTag> extends (input: any, options?: any) => Effect.Effect<any, infer E, any>
-    ? E
-    : never;
+  UnaryRpcResults[TTag]["failure"];
 
 export type EnvironmentRpcStreamValue<TTag extends EnvironmentStreamRpcTag> =
-  RpcMethod<TTag> extends (input: any, options?: any) => Stream.Stream<infer A, any, any>
-    ? A
-    : never;
+  StreamRpcResults[TTag]["value"];
 
 export type EnvironmentRpcStreamFailure<TTag extends EnvironmentStreamRpcTag> =
-  RpcMethod<TTag> extends (input: any, options?: any) => Stream.Stream<any, infer E, any>
-    ? E
-    : never;
+  StreamRpcResults[TTag]["failure"];
 
 export const currentSession = Effect.fn("EnvironmentRpc.currentSession", {
   attributes: routineSpan,

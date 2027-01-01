@@ -135,7 +135,7 @@ export const makeEnvironmentHttpApiClient = (httpBaseUrl: string) =>
     baseUrl: remoteApiBaseUrl(httpBaseUrl),
   });
 
-type EnvironmentHttpApiGroup = keyof typeof EnvironmentHttpApi.groups;
+export type EnvironmentHttpApiGroup = keyof typeof EnvironmentHttpApi.groups;
 
 const buildGroupClient = <Group extends EnvironmentHttpApiGroup>(
   httpClient: HttpClient.HttpClient,
@@ -143,16 +143,29 @@ const buildGroupClient = <Group extends EnvironmentHttpApiGroup>(
   baseUrl: string,
 ) => HttpApiClient.group(EnvironmentHttpApi, { httpClient, group, baseUrl });
 
+/**
+ * The client of every group. Use `EnvironmentHttpApiGroupClients[Group]` where `Group` is generic:
+ * the type of `makeEnvironmentHttpApiGroupClient<Group>` stays unresolved there, and the type
+ * checker then compares the whole API every time two of them meet.
+ */
+export type EnvironmentHttpApiGroupClients = {
+  readonly [Group in EnvironmentHttpApiGroup]: Effect.Success<
+    ReturnType<typeof buildGroupClient<Group>>
+  >;
+};
+
+export type EnvironmentHttpApiUrlBuilder = HttpApiClient.UrlBuilder<typeof EnvironmentHttpApi>;
+
 // Building either compiles a codec per endpoint, which on a phone costs more than the request.
 // Both are reused per origin: the API registers no client middleware, so the context a group
 // client captures when built is never read.
 const groupClients = new WeakMap<HttpClient.HttpClient, Map<string, unknown>>();
-const urlBuilders = new Map<string, HttpApiClient.UrlBuilder<typeof EnvironmentHttpApi>>();
+const urlBuilders = new Map<string, EnvironmentHttpApiUrlBuilder>();
 
 export const makeEnvironmentHttpApiGroupClient = <Group extends EnvironmentHttpApiGroup>(
   httpBaseUrl: string,
   group: Group,
-) =>
+): Effect.Effect<EnvironmentHttpApiGroupClients[Group], never, HttpClient.HttpClient> =>
   Effect.flatMap(HttpClient.HttpClient, (httpClient) => {
     const baseUrl = remoteApiBaseUrl(httpBaseUrl);
     const key = `${group} ${baseUrl}`;
@@ -161,11 +174,15 @@ export const makeEnvironmentHttpApiGroupClient = <Group extends EnvironmentHttpA
       clients = new Map();
       groupClients.set(httpClient, clients);
     }
-    const cached = clients.get(key) as
-      | Effect.Success<ReturnType<typeof buildGroupClient<Group>>>
-      | undefined;
+    const cached = clients.get(key) as EnvironmentHttpApiGroupClients[Group] | undefined;
     if (cached !== undefined) return Effect.succeed(cached);
-    return buildGroupClient(httpClient, group, baseUrl).pipe(
+    // Every group needs only the HttpClient that's given, which a generic group doesn't show.
+    const built = buildGroupClient(httpClient, group, baseUrl) as unknown as Effect.Effect<
+      EnvironmentHttpApiGroupClients[Group],
+      never,
+      HttpClient.HttpClient
+    >;
+    return built.pipe(
       Effect.map((client) => {
         clients.set(key, client);
         return client;
@@ -173,7 +190,9 @@ export const makeEnvironmentHttpApiGroupClient = <Group extends EnvironmentHttpA
     );
   });
 
-export const makeEnvironmentHttpApiUrlBuilder = (httpBaseUrl: string) => {
+export const makeEnvironmentHttpApiUrlBuilder = (
+  httpBaseUrl: string,
+): EnvironmentHttpApiUrlBuilder => {
   const baseUrl = remoteApiBaseUrl(httpBaseUrl);
   let builder = urlBuilders.get(baseUrl);
   if (builder === undefined) {

@@ -37,8 +37,8 @@ import type { PreparedConnection } from "../connection/model.ts";
 import { translatableError } from "../errors/translatable.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
-  makeEnvironmentHttpApiGroupClient,
-  makeEnvironmentHttpApiUrlBuilder,
+  type EnvironmentHttpApiGroupClients,
+  type EnvironmentHttpApiUrlBuilder,
 } from "../rpc/http.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
 import { VoiceTranscriptionError } from "./transcription.ts";
@@ -49,9 +49,6 @@ const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidErro
 const isCloudSpeechError = Schema.is(CloudSpeechError);
 const isSpeechSynthesisError = Schema.is(SpeechSynthesisError);
 const isOpenRouterSignInError = Schema.is(OpenRouterSignInError);
-type EnvironmentApiClient<G extends "voice" | "auth"> = Effect.Success<
-  ReturnType<typeof makeEnvironmentHttpApiGroupClient<G>>
->;
 
 const request = Effect.fn("clientRuntime.voiceInput.environmentRequest")(function* <
   A,
@@ -63,9 +60,9 @@ const request = Effect.fn("clientRuntime.voiceInput.environmentRequest")(functio
   readonly method: "GET" | "POST" | "DELETE";
   readonly timeoutMs?: number;
   readonly canSend?: () => boolean;
-  readonly path: (urls: ReturnType<typeof makeEnvironmentHttpApiUrlBuilder>[G]) => string;
+  readonly path: (urls: EnvironmentHttpApiUrlBuilder[G]) => string;
   readonly run: (input: {
-    readonly client: EnvironmentApiClient<G>;
+    readonly client: EnvironmentHttpApiGroupClients[G];
     readonly headers: { readonly authorization?: string; readonly dpop?: string };
   }) => Effect.Effect<A, E>;
   readonly isUnauthorizedResponse?: (response: NoInfer<A>) => boolean;

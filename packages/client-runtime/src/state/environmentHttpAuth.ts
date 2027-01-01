@@ -10,6 +10,7 @@ import * as Result from "effect/Result";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import type * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpMethod from "effect/http/HttpMethod";
 
@@ -19,6 +20,9 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
+  type EnvironmentHttpApiGroup,
+  type EnvironmentHttpApiGroupClients,
+  type EnvironmentHttpApiUrlBuilder,
   executeEnvironmentHttpRequest,
   makeEnvironmentHttpApiGroupClient,
   makeEnvironmentHttpApiUrlBuilder,
@@ -99,18 +103,46 @@ const buildEnvironmentAuthHeaders = Effect.fn("environmentHttpAuth.buildEnvironm
   },
 );
 
+interface EnvironmentRequestInput<Group extends EnvironmentHttpApiGroup, A, E, R> {
+  readonly prepared: Pick<
+    PreparedConnection,
+    "environmentId" | "httpBaseUrl" | "httpAuthorization" | "target"
+  >;
+  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization?: Option.Option<
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
+  >;
+  readonly method: HttpMethod.HttpMethod;
+  /**
+   * The URL to sign, from the group's contract URL builder. It encodes path
+   * params exactly like the request client, so the DPoP proof matches the
+   * URL actually sent.
+   */
+  readonly url: (urls: EnvironmentHttpApiUrlBuilder[Group]) => string;
+  readonly timeoutMs: number;
+  /** Extra fetch options, such as refusing redirects for credentialed audio uploads. */
+  readonly requestInit?: RequestInit;
+  readonly group: Group;
+  readonly request: (input: {
+    readonly client: EnvironmentHttpApiGroupClients[Group];
+    readonly headers: EnvironmentHttpAuthHeaders;
+  }) => Effect.Effect<A, E, R>;
+  /** Some endpoints report rejected credentials in a successful response. */
+  readonly isUnauthorizedResponse?: (response: NoInfer<A>) => boolean;
+}
+
 /**
  * A DPoP request is T3 Connect work, so its span starts an exported trace that
  * the environment continues; its local caller's span would leave that trace
  * without a root.
  */
 export const executeAuthenticatedEnvironmentHttpRequest = <
-  Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1],
+  Group extends EnvironmentHttpApiGroup,
   A,
   E,
   R,
 >(
-  input: Parameters<typeof executeEnvironmentRequest<Group, A, E, R>>[0],
+  input: EnvironmentRequestInput<Group, A, E, R>,
 ) =>
   input.prepared.httpAuthorization?._tag === "Dpop"
     ? executeEnvironmentRequest(input).pipe(
@@ -133,9 +165,9 @@ function isHttpOriginTransportFailure(error: RemoteEnvironmentRequestError): boo
 /** Sends the request with this client's own credentials on the supervised environment. */
 export const executeConnectedEnvironmentHttpRequest = Effect.fn(
   "clientRuntime.state.executeConnectedEnvironmentHttpRequest",
-)(function* <Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1], A, E, R>(
+)(function* <Group extends EnvironmentHttpApiGroup, A, E, R>(
   input: Omit<
-    Parameters<typeof executeEnvironmentRequest<Group, A, E, R>>[0],
+    EnvironmentRequestInput<Group, A, E, R>,
     "prepared" | "signer" | "remoteAuthorization"
   >,
 ) {
@@ -160,41 +192,13 @@ export const executeConnectedEnvironmentHttpRequest = Effect.fn(
 const ENVIRONMENT_REQUEST_SPAN = "clientRuntime.state.executeAuthenticatedEnvironmentHttpRequest";
 
 const executeEnvironmentRequest = Effect.fnUntraced(function* <
-  Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1],
+  Group extends EnvironmentHttpApiGroup,
   A,
   E,
   R,
->(input: {
-  readonly prepared: Pick<
-    PreparedConnection,
-    "environmentId" | "httpBaseUrl" | "httpAuthorization" | "target"
-  >;
-  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
-  readonly remoteAuthorization?: Option.Option<
-    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
-  >;
-  readonly method: HttpMethod.HttpMethod;
-  /**
-   * The URL to sign, from the group's contract URL builder. It encodes path
-   * params exactly like the request client, so the DPoP proof matches the
-   * URL actually sent.
-   */
-  readonly url: (urls: ReturnType<typeof makeEnvironmentHttpApiUrlBuilder>[Group]) => string;
-  readonly timeoutMs: number;
-  /** Extra fetch options, such as refusing redirects for credentialed audio uploads. */
-  readonly requestInit?: RequestInit;
-  readonly group: Group;
-  readonly request: (input: {
-    readonly client: Effect.Success<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>>;
-    readonly headers: EnvironmentHttpAuthHeaders;
-  }) => Effect.Effect<A, E, R>;
-  /** Some endpoints report rejected credentials in a successful response. */
-  readonly isUnauthorizedResponse?: (response: NoInfer<A>) => boolean;
-}): Effect.fn.Return<
-  A,
-  RemoteEnvironmentRequestError,
-  Effect.Services<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>> | R
-> {
+>(
+  input: EnvironmentRequestInput<Group, A, E, R>,
+): Effect.fn.Return<A, RemoteEnvironmentRequestError, HttpClient.HttpClient | R> {
   const supervisor = yield* Effect.serviceOption(EnvironmentSupervisor.EnvironmentSupervisor);
   const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
   const reportHttpOriginTransportFailure = (failedOrigin: string) => {
