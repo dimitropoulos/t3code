@@ -349,6 +349,7 @@ patchedDependencies:
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
   react-native-pdf-jsi@6.1.0: patches/react-native-pdf-jsi@6.1.0.patch
   # The MCP Events extension (SEP-3415) on effect/ai, until Effect ships it.
+  # RpcGroup.HandlersServices looks at every RPC once, instead of once for every handler.
   effect@4.2.2: patches/effect@4.2.2.patch
   # A browser test's first tester socket can close before opening on a busy runner; the
   # reconnect then opens but the tester keeps waiting on the dead attempt and fails after 60s.
